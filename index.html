@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Puck Pitch</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;background:#10261c;color:#f3f7ee;font-family:Vazirmatn,Tahoma,system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;direction:ltr;touch-action:none}
+#hud{position:fixed;top:env(safe-area-inset-top,0);left:0;right:0;z-index:10;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;pointer-events:none;font-size:14px}
+#score{font-size:18px;font-weight:700}
+button{font:inherit;color:inherit;background:#24513a;border:2px solid #6fae86;border-radius:999px;padding:9px 18px;cursor:pointer;pointer-events:auto;touch-action:manipulation}
+button:focus-visible{outline:3px solid #ffd23f}
+.screen{position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;background:rgba(8,24,16,.88);overflow:auto;padding:16px;text-align:center}
+.screen button{min-width:220px}
+h1{font-size:clamp(34px,9vw,64px);direction:ltr;color:#ffd23f}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<noscript>برای اجرای بازی جاوااسکریپت را فعال کنید.</noscript>
+<canvas id="game"></canvas>
+<div id="hud" hidden><button type="button" id="b-menu"></button><div id="score"></div><div id="timer"></div><div id="turn"></div></div>
+<div id="menu" class="screen">
+<h1>Puck Pitch</h1>
+<p id="msg"></p>
+<button type="button" id="b-resume" hidden></button>
+<button type="button" id="b-start"></button>
+<button type="button" id="b-diff"></button>
+<button type="button" id="b-set"></button>
+<p id="rec"></p>
+</div>
+<div id="settings" class="screen" hidden>
+<button type="button" id="b-lang"></button>
+<button type="button" id="b-sound"></button>
+<button type="button" id="b-reset"></button>
+<button type="button" id="b-back"></button>
+</div>
+<script>
+(function(){
+'use strict';
+var $=function(id){return document.getElementById(id)};
+var canvas=$('game'),ctx=canvas.getContext('2d');
+if(!ctx){$('msg').textContent='Canvas not supported';return}
+var W=1000,H=500,MOUTH=75,MAX=20,TURNS=5;
+var TXT={
+fa:{start:'شروع بازی',resume:'ادامه',set:'تنظیمات',diff:'سختی',levels:['آسان','متوسط','سخت'],menu:'منو',you:'نوبت شما',ai:'نوبت حریف',goal:'گل!',gold:'گل طلایی',win:'بردی!',lose:'باختی!',rec:'برد / باخت',lang:'English',on:'صدا: روشن',off:'صدا: خاموش',reset:'پاک کردن رکورد',back:'بازگشت',help:'مهرهٔ آبی را عقب بکشید و رها کنید'},
+en:{start:'Start game',resume:'Resume',set:'Settings',diff:'Difficulty',levels:['Easy','Normal','Hard'],menu:'Menu',you:'Your turn',ai:'AI turn',goal:'Goal!',gold:'Golden goal',win:'You win!',lose:'You lose!',rec:'Wins / losses',lang:'فارسی',on:'Sound: on',off:'Sound: off',reset:'Reset record',back:'Back',help:'Pull a blue puck back and release'}};
+var save={lang:'fa',diff:1,sound:true,w:0,l:0};
+try{var d=JSON.parse(localStorage.getItem('puckPitch'));if(d)for(var k in save)if(typeof d[k]===typeof save[k])save[k]=d[k]}catch(e){}
+if(!TXT[save.lang])save.lang='fa';
+if([0,1,2].indexOf(save.diff)<0)save.diff=1;
+function persist(){try{localStorage.setItem('puckPitch',JSON.stringify(save))}catch(e){}}
+function t(k){return TXT[save.lang][k]}
+function num(s){return save.lang==='fa'?String(s).replace(/\d/g,function(c){return '۰۱۲۳۴۵۶۷۸۹'[c]}):String(s)}
+
+var audio=null;
+function initAudio(){try{if(!audio)audio=new(window.AudioContext||window.webkitAudioContext)();if(audio.state==='suspended')audio.resume()}catch(e){}}
+function tone(f,dur){if(!audio||!save.sound)return;try{var o=audio.createOscillator(),g=audio.createGain();o.frequency.value=f;g.gain.value=.08;g.gain.exponentialRampToValueAtTime(.001,audio.currentTime+dur);o.connect(g);g.connect(audio.destination);o.start();o.stop(audio.currentTime+dur)}catch(e){}}
+
+/* فیزیک: مختصات ثابت ۱۰۰۰×۵۰۰، جسم آخر توپ است */
+function setup(){
+ var a=[],spots=[[.08,.5],[.25,.22],[.25,.78],[.34,.5],[.43,.3]];
+ ['A','B'].forEach(function(team){spots.forEach(function(s,i){
+  a.push({x:(team==='A'?s[0]:1-s[0])*W,y:s[1]*H,vx:0,vy:0,r:26,m:3,team:team,gk:i===0})})});
+ a.push({x:W/2,y:H/2,vx:0,vy:0,r:15,m:1,ball:true});
+ return a;
+}
+function collide(a,b){
+ var dx=b.x-a.x,dy=b.y-a.y,min=a.r+b.r,d2=dx*dx+dy*dy;
+ if(d2>=min*min||!d2)return 0;
+ var d=Math.sqrt(d2),nx=dx/d,ny=dy/d,sum=a.m+b.m,o=min-d;
+ a.x-=nx*o*b.m/sum;a.y-=ny*o*b.m/sum;b.x+=nx*o*a.m/sum;b.y+=ny*o*a.m/sum;
+ var dot=(b.vx-a.vx)*nx+(b.vy-a.vy)*ny;
+ if(dot>=0)return 0;
+ var j=2*dot/sum;
+ a.vx+=j*b.m*nx;a.vy+=j*b.m*ny;b.vx-=j*a.m*nx;b.vy-=j*a.m*ny;
+ return -dot;
+}
+function walls(o){
+ var open=o.ball&&Math.abs(o.y-H/2)<MOUTH;
+ if(!open){
+  if(o.x<o.r){o.x=o.r;o.vx=Math.abs(o.vx)*.95}
+  if(o.x>W-o.r){o.x=W-o.r;o.vx=-Math.abs(o.vx)*.95}
+ }
+ if(o.y<o.r){o.y=o.r;o.vy=Math.abs(o.vy)*.95}
+ if(o.y>H-o.r){o.y=H-o.r;o.vy=-Math.abs(o.vy)*.95}
+}
+/* یک فریم؛ خروجی: تیم گل‌زننده یا null */
+function step(a,sound){
+ var ball=a[a.length-1],s,i,j,hit;
+ for(s=0;s<4;s++){
+  for(i=0;i<a.length;i++){a[i].x+=a[i].vx/4;a[i].y+=a[i].vy/4}
+  for(i=0;i<a.length;i++)for(j=i+1;j<a.length;j++){hit=collide(a[i],a[j]);if(sound&&hit>2)tone(a[j].ball?520:220,.06)}
+  for(i=0;i<a.length;i++)walls(a[i]);
+  if(ball.x<0)return 'B';
+  if(ball.x>W)return 'A';
+ }
+ for(i=0;i<a.length;i++){var o=a[i];o.vx*=.985;o.vy*=.985;if(Math.hypot(o.vx,o.vy)<.08)o.vx=o.vy=0}
+ return null;
+}
+function still(a){return a.every(function(o){return !o.vx&&!o.vy})}
+
+var bodies=setup(),phase='menu',turn='A',score={A:0,B:0},used={A:0,B:0},time=120,golden=false,drag=null,wait=0,scorer=null,started=false;
+function shoot(p,angle,speed){p.vx=Math.cos(angle)*speed;p.vy=Math.sin(angle)*speed;used[turn]++;phase='sim';wait=0;tone(150,.1)}
+function newGame(){bodies=setup();turn='A';score={A:0,B:0};used={A:0,B:0};time=120;golden=false;drag=null;started=true;phase='aim';$('msg').textContent=''}
+function finish(){
+ var win=score.A>score.B;phase='menu';started=false;
+ if(win)save.w++;else save.l++;
+ persist();ui();$('menu').hidden=false;$('msg').textContent=t(win?'win':'lose')+'  '+num(score.A+' - '+score.B);
+}
+function next(to){
+ var over=time<=0||(used.A>=TURNS&&used.B>=TURNS);
+ if((over||golden)&&score.A!==score.B)return finish();
+ if(over)golden=true;
+ turn=to;phase='aim';wait=0;
+}
+
+/* هوش مصنوعی: شوت‌ها را روی کپی زمین شبیه‌سازی می‌کند */
+function aiMove(){
+ var lv=save.diff,tries=[12,60,160][lv],best=null,ball=bodies[10];
+ for(var n=0;n<tries;n++){
+  var i=5+n%5,p=bodies[i],angle,speed=9+Math.random()*11;
+  var bx=ball.x,by=ball.y,aim=Math.atan2(H/2+(Math.random()-.5)*MOUTH-by,-bx);
+  var cx=bx-Math.cos(aim)*(p.r+ball.r),cy=by-Math.sin(aim)*(p.r+ball.r);
+  angle=Math.atan2(cy-p.y,cx-p.x)+(Math.random()-.5)*(n<5?0:.3);
+  var copy=bodies.map(function(o){return Object.assign({},o)}),goal=null;
+  copy[i].vx=Math.cos(angle)*speed;copy[i].vy=Math.sin(angle)*speed;
+  for(var f=0;f<220&&!goal&&!still(copy);f++)goal=step(copy);
+  var b=copy[10],s=goal==='B'?1e5:goal==='A'?-1e5:-b.x-Math.hypot(copy[5].x-(W-50),copy[5].y-H/2)*.3+Math.random()*[500,120,10][lv];
+  if(!best||s>best.s)best={s:s,p:p,a:angle,v:speed};
+ }
+ shoot(best.p,best.a+(Math.random()-.5)*[.3,.12,.025][lv],best.v);
+}
+
+var scale=1,ox=0,oy=0,dpr=1;
+function resize(){
+ var w=window.innerWidth,h=window.innerHeight;dpr=window.devicePixelRatio||1;
+ canvas.width=w*dpr;canvas.height=h*dpr;
+ scale=Math.max(.1,Math.min((w-40)/W,(h-110)/H));
+ ox=(w-W*scale)/2;oy=(h-H*scale)/2+20;
+}
+function point(e){return{x:(e.clientX-ox)/scale,y:(e.clientY-oy)/scale}}
+function pull(){var dx=drag.p.x-drag.x,dy=drag.p.y-drag.y;return{a:Math.atan2(dy,dx),len:Math.hypot(dx,dy),pow:Math.min(Math.hypot(dx,dy)/200,1)}}
+canvas.addEventListener('pointerdown',function(e){
+ e.preventDefault();initAudio();
+ if(phase!=='aim'||turn!=='A'||drag)return;
+ var m=point(e);
+ for(var i=0;i<5;i++){var p=bodies[i];if(Math.hypot(p.x-m.x,p.y-m.y)<p.r*1.6){
+  drag={p:p,x:m.x,y:m.y,id:e.pointerId};try{canvas.setPointerCapture(e.pointerId)}catch(x){}break}}
+});
+canvas.addEventListener('pointermove',function(e){if(drag&&e.pointerId===drag.id){var m=point(e);drag.x=m.x;drag.y=m.y}});
+canvas.addEventListener('pointerup',function(e){
+ if(!drag||e.pointerId!==drag.id)return;
+ var q=pull();if(q.len>15&&phase==='aim')shoot(drag.p,q.a,q.pow*MAX);
+ drag=null;
+});
+canvas.addEventListener('pointercancel',function(){drag=null});
+
+function circle(x,y,r,fill,line){ctx.beginPath();ctx.arc(x,y,r,0,7);if(fill){ctx.fillStyle=fill;ctx.fill()}if(line){ctx.strokeStyle=line;ctx.lineWidth=3;ctx.stroke()}}
+function draw(){
+ ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,canvas.width,canvas.height);
+ ctx.translate(ox,oy);ctx.scale(scale,scale);
+ for(var i=0;i<10;i++){ctx.fillStyle=i%2?'#2f7a45':'#358a4e';ctx.fillRect(i*100,0,100,H)}
+ ctx.strokeStyle='#dcefdc';ctx.lineWidth=4;ctx.strokeRect(0,0,W,H);
+ ctx.strokeRect(0,125,150,250);ctx.strokeRect(850,125,150,250);
+ ctx.beginPath();ctx.moveTo(500,0);ctx.lineTo(500,H);ctx.stroke();circle(500,250,75,null,'#dcefdc');
+ ctx.fillStyle='#08180f';ctx.fillRect(-18,175,18,150);ctx.fillRect(W,175,18,150);
+ if(drag){
+  var q=pull(),x=drag.p.x,y=drag.p.y,vx=Math.cos(q.a)*q.pow*MAX,vy=Math.sin(q.a)*q.pow*MAX,r=drag.p.r;
+  ctx.beginPath();ctx.moveTo(x,y);
+  for(var n=0;n<45;n++){x+=vx;y+=vy;vx*=.985;vy*=.985;
+   if(x<r||x>W-r){vx*=-.95;x=Math.max(r,Math.min(W-r,x))}
+   if(y<r||y>H-r){vy*=-.95;y=Math.max(r,Math.min(H-r,y))}
+   ctx.lineTo(x,y)}
+  ctx.setLineDash([8,10]);ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle='#000a';ctx.fillRect(drag.p.x-40,drag.p.y+34,80,10);
+  ctx.fillStyle='hsl('+(1-q.pow)*120+',100%,50%)';ctx.fillRect(drag.p.x-40,drag.p.y+34,80*q.pow,10);
+ }
+ bodies.forEach(function(o){
+  circle(o.x+4,o.y+5,o.r,'#0005');
+  if(o.ball){circle(o.x,o.y,o.r,'#fff','#222');circle(o.x,o.y,5,'#222');return}
+  circle(o.x,o.y,o.r,o.team==='A'?'#2f7df6':'#e5484d',o.team===turn&&phase==='aim'?'#ffd23f':'#fff');
+  if(o.gk)circle(o.x,o.y,9,'#ffd23f');
+ });
+ if(phase==='goal'){ctx.direction=save.lang==='fa'?'rtl':'ltr';ctx.font='bold 90px Tahoma';ctx.textAlign='center';ctx.fillStyle='#ffd23f';ctx.fillText(t('goal'),500,270)}
+}
+var last=0,acc=0,shown='';
+function loop(now){
+ var dt=Math.min((now-last)/1000||0,.1);last=now;
+ if(phase!=='menu'){
+  if(phase!=='goal')time=Math.max(0,time-dt);
+  acc+=dt;
+  while(acc>=1/60){acc-=1/60;
+   if(phase==='sim'){
+    var g=step(bodies,true);
+    if(g){score[g]++;scorer=g;phase='goal';wait=90;tone(880,.5)}
+    else if(still(bodies)||++wait>900){bodies.forEach(function(o){o.vx=o.vy=0});next(turn==='A'?'B':'A')}
+   }else if(phase==='goal'){
+    if(--wait<=0){bodies=setup();next(scorer==='A'?'B':'A')}
+   }else if(phase==='aim'){
+    if(time<=0&&!golden){drag=null;next(turn)}
+    else if(turn==='B'&&++wait>40)aiMove();
+   }
+  }
+  var s=Math.ceil(time),head=golden?t('gold'):num(Math.floor(s/60)+':'+('0'+s%60).slice(-2));
+  var info=t(turn==='A'?'you':'ai')+(golden?'':' ('+num(Math.min(used[turn]+(phase==='aim'),TURNS)+'/'+TURNS)+')');
+  var key=save.lang+score.A+score.B+head+info;
+  if(key!==shown){shown=key;$('score').textContent='🔵 '+num(score.A)+' - '+num(score.B)+' 🔴';$('timer').textContent=head;$('turn').textContent=info}
+ }
+ draw();requestAnimationFrame(loop);
+}
+function ui(){
+ var r=document.documentElement;r.lang=save.lang;r.dir=save.lang==='fa'?'rtl':'ltr';
+ $('b-start').textContent=t('start');$('b-resume').textContent=t('resume');$('b-resume').hidden=!started;
+ $('b-diff').textContent=t('diff')+': '+t('levels')[save.diff];$('b-set').textContent=t('set');$('b-menu').textContent=t('menu');
+ $('b-lang').textContent=t('lang');$('b-sound').textContent=t(save.sound?'on':'off');$('b-reset').textContent=t('reset');$('b-back').textContent=t('back');
+ $('rec').textContent=t('rec')+': '+num(save.w+' / '+save.l);$('msg').textContent=t('help');
+}
+var resumePhase='aim';
+function click(id,fn){$(id).addEventListener('click',function(){initAudio();fn();tone(440,.05)})}
+function play(){$('menu').hidden=true;$('hud').hidden=false}
+click('b-start',function(){newGame();play()});
+click('b-resume',function(){phase=resumePhase;play()});
+click('b-menu',function(){resumePhase=phase;phase='menu';drag=null;ui();$('menu').hidden=false;$('hud').hidden=true});
+click('b-diff',function(){save.diff=(save.diff+1)%3;persist();ui()});
+click('b-set',function(){$('settings').hidden=false});
+click('b-back',function(){$('settings').hidden=true});
+click('b-lang',function(){save.lang=save.lang==='fa'?'en':'fa';persist();ui()});
+click('b-sound',function(){save.sound=!save.sound;persist();ui()});
+click('b-reset',function(){save.w=save.l=0;persist();ui()});
+window.addEventListener('resize',resize);
+resize();ui();requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
