@@ -234,5 +234,28 @@ window.addEventListener('resize',resize);
 resize();ui();requestAnimationFrame(loop);
 })();
 </script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+  const SUPABASE_URL = "https://liqdmyeaamqxpcijfitx.supabase.co";
+    const SUPABASE_ANON_KEY = "sb_publishable_I02zIzqFhm6CR8htbSbcCw_k01bHFTB";
+
+      const { createClient } = supabase;
+        const supabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+          // تابع تست برای اطمینان از اتصال درست
+            async function testSupabase() {
+                const { data, error } = await supabaseClient
+                      .from('messages')
+                            .insert([{ name: 'Player', content: 'تست اتصال از سایت' }]);
+
+                                if (error) {
+                                      console.error('خطای سوپابیس:', error);
+                                          } else {
+                                                console.log('اتصال موفق بود! داده ذخیره شد:', data);
+                                                    }
+                                                      }
+
+                                                        testSupabase();
+                                                        </script>
 </body>
 </html>
